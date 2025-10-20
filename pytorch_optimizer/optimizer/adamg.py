@@ -21,29 +21,14 @@ class AdamG(BaseOptimizer):
     :param eps: float. term added to the denominator to improve numerical stability.
     """
 
-    def __init__(
-        self,
-        params: PARAMETERS,
-        lr: float = 1.0,
-        betas: BETAS = (0.95, 0.999, 0.95),
-        p: float = 0.2,
-        q: float = 0.24,
-        weight_decay: float = 0.0,
-        weight_decouple: bool = False,
-        fixed_decay: bool = False,
-        eps: float = 1e-8,
-        **kwargs,
-    ):
-        self.validate_learning_rate(lr)
-        self.validate_betas(betas)
-        self.validate_positive(p, 'p')
-        self.validate_positive(q, 'q')
-        self.validate_non_negative(weight_decay, 'weight_decay')
-        self.validate_non_negative(eps, 'eps')
-
+    def __init__(self, params: PARAMETERS, lr: float=1.0, betas: BETAS=(0.95, 
+        0.999, 0.95), p: float=0.2, q: float=0.24, weight_decay: float=0.0,
+        weight_decouple: bool=False, fixed_decay: bool=False, eps: float=1e-08,
+        **kwargs):
+        """TODO: Implement this function"""
         self.p = p
         self.q = q
-
+    
         defaults: DEFAULTS = {
             'lr': lr,
             'betas': betas,
@@ -52,7 +37,7 @@ class AdamG(BaseOptimizer):
             'fixed_decay': fixed_decay,
             'eps': eps,
         }
-
+    
         super().__init__(params, defaults)
 
     def __str__(self) -> str:
