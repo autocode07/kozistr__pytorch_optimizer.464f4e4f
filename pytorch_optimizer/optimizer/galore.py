@@ -8,7 +8,7 @@ from pytorch_optimizer.base.type import BETAS, CLOSURE, DEFAULTS, LOSS, PARAMETE
 from pytorch_optimizer.optimizer.galore_utils import GaLoreProjector
 
 
-class GaLore(BaseOptimizer):
+class GaLore():
     r"""AdamW optimizer with GaLore projector.
 
     :param params: PARAMETERS. iterable of parameters to optimize or dicts defining parameter groups.
