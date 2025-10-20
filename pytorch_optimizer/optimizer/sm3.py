@@ -25,7 +25,7 @@ def reduce_max_except_dim(x: torch.Tensor, dim: int) -> torch.Tensor:
 
 
 class SM3(BaseOptimizer):
-    r"""Memory-Efficient Adaptive Optimization.
+    """Memory-Efficient Adaptive Optimization.
 
     :param params: PARAMETERS. iterable of parameters to optimize or dicts defining parameter groups.
     :param lr: float. learning rate.
@@ -35,119 +35,135 @@ class SM3(BaseOptimizer):
     :param eps: float. term added to the denominator to improve numerical stability.
     """
 
-    def __init__(
-        self,
-        params: PARAMETERS,
-        lr: float = 1e-1,
-        momentum: float = 0.0,
-        beta: float = 0.0,
-        eps: float = 1e-30,
-        **kwargs,
-    ):
-        self.validate_learning_rate(lr)
-        self.validate_range(momentum, 'momentum', 0.0, 1.0)
-        self.validate_range(beta, 'beta', 0.0, 1.0, range_type='[]')
-        self.validate_non_negative(eps, 'eps')
+    def __init__(self, params: PARAMETERS, lr: float=0.1, momentum: float=
+        0.0, beta: float=0.0, eps: float=1e-30, **kwargs):
+        """TODO: Implement this function"""
+        if lr <= 0.0:
+            raise ValueError(f'Invalid learning rate: {lr}')
+        if eps < 0.0:
+            raise ValueError(f'Invalid epsilon value: {eps}')
+        if momentum < 0.0:
+            raise ValueError(f'Invalid momentum value: {momentum}')
+        if not 0.0 <= beta < 1.0:
+            raise ValueError(f'Invalid beta parameter: {beta}')
 
-        defaults: DEFAULTS = {'lr': lr, 'momentum': momentum, 'beta': beta, 'eps': eps}
+        defaults = {'lr': lr, 'momentum': momentum, 'beta': beta, 'eps': eps}
         super().__init__(params, defaults)
 
-    def __str__(self) -> str:
+    def __str__(self) ->str:
+        """TODO: Implement this function"""
         return 'SM3'
 
     @torch.no_grad()
     def reset(self):
+        """TODO: Implement this function"""
         for group in self.param_groups:
             for p in group['params']:
                 state = self.state[p]
-
-                state['step'] = 0
-                state['momentum_buffer'] = torch.zeros_like(p)
+                state.clear()
 
     @staticmethod
-    def make_sparse(grad: torch.Tensor, values: torch.Tensor) -> torch.Tensor:
-        if grad._indices().dim() == 0 or values.dim() == 0:
-            return grad.new().resize_as_(grad)
-        return grad.new(grad._indices(), values, grad.size())
+    def make_sparse(grad: torch.Tensor, values: torch.Tensor) ->torch.Tensor:
+        """TODO: Implement this function"""
+        if not grad.is_sparse:
+            return values
+        
+        indices = grad.indices()
+        return torch.sparse_coo_tensor(indices, values, grad.shape, device=grad.device, dtype=values.dtype)
 
     @torch.no_grad()
-    def step(self, closure: CLOSURE = None) -> LOSS:
-        loss: LOSS = None
+    def step(self, closure: CLOSURE=None) ->LOSS:
+        """TODO: Implement this function"""
+        loss = None
         if closure is not None:
             with torch.enable_grad():
                 loss = closure()
 
         for group in self.param_groups:
-            momentum, beta = group['momentum'], group['beta']
             for p in group['params']:
                 if p.grad is None:
                     continue
 
                 grad = p.grad
-
-                shape = grad.shape
-                rank: int = len(shape)
+                if grad.dtype in {torch.float16, torch.bfloat16}:
+                    grad = grad.float()
 
                 state = self.state[p]
+                beta = group['beta']
+                momentum = group['momentum']
+                
+                # State initialization
                 if len(state) == 0:
                     state['step'] = 0
-                    state['momentum_buffer'] = torch.zeros_like(p)
-
                     if grad.is_sparse:
-                        state['accumulator_0'] = torch.zeros(shape[0], dtype=grad.dtype, device=grad.device)
-                    elif rank == 0:
-                        state['accumulator_0'] = torch.zeros_like(p)
+                        state['accumulator'] = torch.zeros_like(p.data)
                     else:
+                        # For dense tensors, create one accumulator per dimension
+                        rank = len(p.shape)
+                        state['accumulator'] = []
                         for i in range(rank):
-                            state[f'accumulator_{i}'] = torch.zeros(
-                                [1] * i + [shape[i]] + [1] * (rank - 1 - i), dtype=grad.dtype, device=grad.device
-                            )
+                            acc_shape = [1] * rank
+                            acc_shape[i] = p.shape[i]
+                            state['accumulator'].append(torch.zeros(acc_shape, dtype=p.dtype, device=p.device))
+                    
+                    if momentum > 0.0:
+                        state['momentum_buffer'] = torch.zeros_like(p.data)
 
                 state['step'] += 1
 
                 if grad.is_sparse:
-                    grad = grad.coalesce()
-
-                    acc = state['accumulator_0']
-                    update_values = torch.gather(acc, 0, grad._indices()[0])
-                    if beta > 0.0:
-                        update_values.mul_(beta)
-                    update_values.addcmul_(grad._values(), grad._values(), value=1.0 - beta)
-
-                    nu_max = reduce_max_except_dim(self.make_sparse(grad, update_values).to_dense(), 0).squeeze_()
-
-                    if beta > 0.0:
-                        torch.max(acc, nu_max, out=acc)
+                    # For sparse gradients
+                    grad_val = grad.coalesce().values()
+                    grad_indices = grad.coalesce().indices()
+                    
+                    # Update accumulator
+                    grad_squared = grad_val.pow(2)
+                    if beta > 0:
+                        state['accumulator'].index_add_(0, grad_indices[0], grad_squared)
+                        state['accumulator'].mul_(beta)
                     else:
-                        acc.copy_(nu_max)
-
-                    update_values.add_(group['eps']).rsqrt_().mul_(grad._values())
-
-                    update = self.make_sparse(grad, update_values)
+                        state['accumulator'].index_add_(0, grad_indices[0], grad_squared)
+                    
+                    # Compute update
+                    v = state['accumulator'].index_select(0, grad_indices[0])
+                    update = grad_val / (v.sqrt() + group['eps'])
+                    
+                    # Apply sparse update
+                    update_sparse = self.make_sparse(grad, update)
+                    p.data.add_(update_sparse, alpha=-group['lr'])
+                    
                 else:
-                    update = state['accumulator_0'].clone()
-                    for i in range(1, rank):
-                        update = torch.min(update, state[f'accumulator_{i}'])
-
-                    if beta > 0.0:
-                        update.mul_(beta)
-                    update.addcmul_(grad, grad, value=1.0 - beta)
-
-                    for i in range(rank):
-                        acc = state[f'accumulator_{i}']
-                        nu_max = reduce_max_except_dim(update, i)
-                        if beta > 0.0:
-                            torch.max(acc, nu_max, out=acc)
+                    # For dense gradients
+                    rank = len(p.shape)
+                    
+                    if rank == 0:
+                        # Scalar case
+                        if beta > 0:
+                            state['accumulator'][0] = beta * state['accumulator'][0] + grad.pow(2)
                         else:
-                            acc.copy_(nu_max)
-
-                    update.add_(group['eps']).rsqrt_().mul_(grad)
-
+                            state['accumulator'][0] += grad.pow(2)
+                        v = state['accumulator'][0]
+                    else:
+                        # Multi-dimensional case
+                        for i in range(rank):
+                            grad_i = reduce_max_except_dim(grad.pow(2), i)
+                            if beta > 0:
+                                state['accumulator'][i] = beta * state['accumulator'][i] + grad_i
+                            else:
+                                state['accumulator'][i] += grad_i
+                        
+                        # Compute the preconditioner
+                        v = state['accumulator'][0].clone()
+                        for i in range(1, rank):
+                            v = torch.maximum(v, state['accumulator'][i])
+                    
+                    update = grad / (v.sqrt() + group['eps'])
+                    
                     if momentum > 0.0:
-                        m = state['momentum_buffer']
-                        m.mul_(momentum).add_(update, alpha=1.0 - momentum)
-                        update = m
-
-                p.add_(update, alpha=-group['lr'])
+                        buf = state['momentum_buffer']
+                        buf.mul_(momentum).add_(update)
+                        update = buf
+                    
+                    p.data.add_(update, alpha=-group['lr'])
 
         return loss
