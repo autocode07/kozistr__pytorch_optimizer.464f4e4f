@@ -262,12 +262,18 @@ class SafeFP16Optimizer(Optimizer):  # pragma: no cover
                 continue
             p16.data.copy_(p32)
 
-    def zero_grad(self) -> None:
-        r"""Clear the gradients of all optimized parameters."""
+    def zero_grad(self) ->None:
+        """Clear the gradients of all optimized parameters."""
+        self.optimizer.zero_grad()
+    
         for p16 in self.fp16_params:
-            p16.grad = None
+            if p16.grad is not None:
+                p16.grad.zero_()
+    
         for p32 in self.fp32_params:
-            p32.grad.zero_()
+            if p32.grad is not None:
+                p32.grad.zero_()
+    
         self.needs_sync = False
 
     def get_lr(self) -> float:
