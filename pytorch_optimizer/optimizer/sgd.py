@@ -199,7 +199,7 @@ class SGDW(BaseOptimizer):
         return loss
 
 
-class ASGD(BaseOptimizer):
+class ASGD():
     r"""Adaptive SGD with estimation of the local smoothness (curvature).
 
     :param params: PARAMETERS. iterable of parameters to optimize or dicts defining parameter groups.
