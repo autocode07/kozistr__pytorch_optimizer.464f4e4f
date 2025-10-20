@@ -8,7 +8,7 @@ from pytorch_optimizer.base.type import BETAS, CLOSURE, DEFAULTS, LOSS, PARAMETE
 
 
 class QHAdam(BaseOptimizer):
-    r"""Quasi-hyperbolic momentum and Adam for deep learning.
+    """Quasi-hyperbolic momentum and Adam for deep learning.
 
     :param params: PARAMETERS. iterable of parameters to optimize or dicts defining parameter groups.
     :param lr: float. learning rate.
@@ -20,25 +20,12 @@ class QHAdam(BaseOptimizer):
     :param eps: float. term added to the denominator to improve numerical stability.
     """
 
-    def __init__(
-        self,
-        params: PARAMETERS,
-        lr: float = 1e-3,
-        betas: BETAS = (0.9, 0.999),
-        nus: Tuple[float, float] = (1.0, 1.0),
-        weight_decay: float = 0.0,
-        weight_decouple: bool = False,
-        fixed_decay: bool = False,
-        eps: float = 1e-8,
-        **kwargs,
-    ):
-        self.validate_learning_rate(lr)
-        self.validate_betas(betas)
-        self.validate_nus(nus)
-        self.validate_non_negative(weight_decay, 'weight_decay')
-        self.validate_non_negative(eps, 'eps')
-
-        defaults: DEFAULTS = {
+    def __init__(self, params: PARAMETERS, lr: float=0.001, betas: BETAS=(
+        0.9, 0.999), nus: Tuple[float, float]=(1.0, 1.0), weight_decay:
+        float=0.0, weight_decouple: bool=False, fixed_decay: bool=False,
+        eps: float=1e-08, **kwargs):
+        """TODO: Implement this function"""
+        defaults = {
             'lr': lr,
             'betas': betas,
             'nus': nus,
@@ -49,85 +36,86 @@ class QHAdam(BaseOptimizer):
         }
         super().__init__(params, defaults)
 
-    def __str__(self) -> str:
+    def __str__(self) ->str:
+        """TODO: Implement this function"""
         return 'QHAdam'
 
     @torch.no_grad()
     def reset(self):
+        """TODO: Implement this function"""
         for group in self.param_groups:
-            group['step'] = 0
             for p in group['params']:
                 state = self.state[p]
-
-                state['beta1_weight'] = torch.zeros((1,), dtype=p.dtype, device=p.device)
-                state['beta2_weight'] = torch.zeros((1,), dtype=p.dtype, device=p.device)
+                state['step'] = 0
                 state['exp_avg'] = torch.zeros_like(p)
                 state['exp_avg_sq'] = torch.zeros_like(p)
 
     @torch.no_grad()
-    def step(self, closure: CLOSURE = None) -> LOSS:
-        loss: LOSS = None
+    def step(self, closure: CLOSURE=None) ->LOSS:
+        """TODO: Implement this function"""
+        loss = None
         if closure is not None:
             with torch.enable_grad():
                 loss = closure()
 
         for group in self.param_groups:
-            if 'step' in group:
-                group['step'] += 1
-            else:
-                group['step'] = 1
-
-            beta1, beta2 = group['betas']
-            nu1, nu2 = group['nus']
-
             for p in group['params']:
                 if p.grad is None:
                     continue
 
-                grad = p.grad
-                if grad.is_sparse:
+                if p.grad.is_sparse:
                     raise NoSparseGradientError(str(self))
+
+                grad = p.grad
+                beta1, beta2 = group['betas']
+                nu1, nu2 = group['nus']
 
                 state = self.state[p]
 
                 if len(state) == 0:
-                    state['beta1_weight'] = torch.zeros((1,), dtype=grad.dtype, device=grad.device)
-                    state['beta2_weight'] = torch.zeros((1,), dtype=grad.dtype, device=grad.device)
+                    state['step'] = 0
                     state['exp_avg'] = torch.zeros_like(p)
                     state['exp_avg_sq'] = torch.zeros_like(p)
 
-                self.apply_weight_decay(
-                    p=p,
-                    grad=p.grad,
-                    lr=group['lr'],
-                    weight_decay=group['weight_decay'],
-                    weight_decouple=group['weight_decouple'],
-                    fixed_decay=group['fixed_decay'],
-                )
-
-                beta1_weight, beta2_weight = state['beta1_weight'], state['beta2_weight']
-                beta1_weight.mul_(beta1).add_(1.0)
-                beta2_weight.mul_(beta2).add_(1.0)
-
-                beta1_adj = 1.0 - (1.0 / beta1_weight)
-                beta2_adj = 1.0 - (1.0 / beta2_weight)
-
-                grad_p2 = grad.pow(2)
-
                 exp_avg, exp_avg_sq = state['exp_avg'], state['exp_avg_sq']
-                exp_avg.mul_(beta1_adj).add_((1.0 - beta1_adj) * grad)
-                exp_avg_sq.mul_(beta2_adj).add_(1.0 - beta2_adj * grad_p2)
+                state['step'] += 1
 
-                avg_grad = exp_avg.mul(nu1)
-                if nu1 != 1.0:
-                    avg_grad.add_(grad, alpha=1.0 - nu1)
+                # Apply weight decay
+                if group['weight_decay'] != 0:
+                    if group['weight_decouple']:
+                        # Decoupled weight decay (AdamW style)
+                        if group['fixed_decay']:
+                            p.mul_(1.0 - group['lr'] * group['weight_decay'])
+                        else:
+                            p.mul_(1.0 - group['weight_decay'])
+                    else:
+                        # L2 weight decay
+                        grad = grad.add(p, alpha=group['weight_decay'])
 
-                avg_grad_rms = exp_avg_sq.mul(nu2)
-                if nu2 != 1.0:
-                    avg_grad_rms.add_(grad_p2, alpha=1.0 - nu2)
+                # Update exponential moving averages
+                exp_avg.mul_(beta1).add_(grad, alpha=1 - beta1)
+                exp_avg_sq.mul_(beta2).addcmul_(grad, grad, value=1 - beta2)
 
-                avg_grad_rms.sqrt_().add_(group['eps'])
+                # Bias correction
+                bias_correction1 = 1 - beta1 ** state['step']
+                bias_correction2 = 1 - beta2 ** state['step']
 
-                p.addcdiv_(avg_grad, avg_grad_rms, value=-group['lr'])
+                # Quasi-hyperbolic momentum
+                # Interpolate between current gradient and momentum
+                momentum_term = nu1 * grad + (1 - nu1) * exp_avg
+                
+                # Interpolate between current squared gradient and second moment
+                second_moment_term = nu2 * (grad * grad) + (1 - nu2) * exp_avg_sq
+
+                # Apply bias correction
+                corrected_momentum = momentum_term / bias_correction1
+                corrected_second_moment = second_moment_term / bias_correction2
+
+                # Compute step
+                denom = corrected_second_moment.sqrt().add_(group['eps'])
+                step_size = group['lr'] / bias_correction1
+
+                # Update parameters
+                p.addcdiv_(corrected_momentum, denom, value=-step_size)
 
         return loss
