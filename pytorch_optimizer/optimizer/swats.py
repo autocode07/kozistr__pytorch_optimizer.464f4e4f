@@ -67,21 +67,6 @@ class SWATS(BaseOptimizer):
         return 'SWATS'
 
     @torch.no_grad()
-    def reset(self):
-        for group in self.param_groups:
-            group['step'] = 0
-            for p in group['params']:
-                state = self.state[p]
-
-                state['exp_avg'] = torch.zeros_like(p)
-                state['exp_avg_sq'] = torch.zeros_like(p)
-                state['exp_avg2'] = torch.zeros((1,), dtype=p.dtype, device=p.device)
-                if group['ams_bound']:
-                    state['max_exp_avg_sq'] = torch.zeros_like(p)
-                if group['adanorm']:
-                    state['exp_grad_norm'] = torch.zeros((1,), dtype=p.dtype, device=p.device)
-
-    @torch.no_grad()
     def step(self, closure: CLOSURE = None) -> LOSS:
         loss: LOSS = None
         if closure is not None:
